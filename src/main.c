@@ -69,6 +69,7 @@
 
 #define DEFAULT_ADDRESS "127.0.0.1"
 #define DEFAULT_PORT 5900
+#define DEFAULT_ADDRESS_VSOCK 0xFFFFFFFF /* VMADDR_CID_ANY */
 
 #define XSTR(x) STR(x)
 #define STR(x) #x
@@ -81,6 +82,7 @@ enum socket_type {
 	SOCKET_TYPE_TCP = 0,
 	SOCKET_TYPE_UNIX,
 	SOCKET_TYPE_FROM_FD,
+	SOCKET_TYPE_VSOCK,
 };
 
 struct wayvnc {
@@ -1029,6 +1031,10 @@ static int add_listening_address(struct wayvnc* self, const char* address,
 		case SOCKET_TYPE_FROM_FD:;
 			int fd = atoi(addr);
 			rc = nvnc_listen(self->nvnc, fd, stream_type);
+			break;
+		case SOCKET_TYPE_VSOCK:
+			rc = nvnc_listen_vsock(self->nvnc, addr, port,
+					stream_type);
 			break;
 		default:
 			abort();
@@ -2099,6 +2105,7 @@ int main(int argc, char* argv[])
 	bool use_external_fd = false;
 	bool use_unix_socket = false;
 	bool use_websocket = false;
+	bool use_vsock_socket = false;
 	bool start_detached = false;
 
 	const char* output_name = NULL;
@@ -2167,6 +2174,8 @@ int main(int argc, char* argv[])
 		  "Show version info." },
 		{ 'w', "websocket", NULL,
 		  "Create a websocket." },
+		{ 'm', "vsock-socket", NULL,
+		  "Create VSOCK socket." },
 		{ 'x', "external-listener-fd", NULL,
 		  "The address is a pre-bound file descriptor.", },
 		{}
@@ -2199,6 +2208,7 @@ int main(int argc, char* argv[])
 	exit_on_disconnect = !!option_parser_get_value(&option_parser, "exit-on-disconnect");
 	use_unix_socket = !!option_parser_get_value(&option_parser, "unix-socket");
 	use_websocket = !!option_parser_get_value(&option_parser, "websocket");
+	use_vsock_socket = !!option_parser_get_value(&option_parser, "vsock-socket");
 	use_external_fd = !!option_parser_get_value(&option_parser,
 			"external-listener-fd");
 	disable_input = !!option_parser_get_value(&option_parser, "disable-input");
@@ -2237,9 +2247,9 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	int n_address_modifiers = use_unix_socket + use_external_fd;
+	int n_address_modifiers = use_unix_socket + use_external_fd + use_vsock_socket;
 	if (n_address_modifiers > 1) {
-		nvnc_log(NVNC_LOG_ERROR, "Only one of unix-socket or the external-listener-fd options may be set");
+		nvnc_log(NVNC_LOG_ERROR, "Only one of unix-socket, vsock-socket, or the external-listener-fd options may be set");
 		return 1;
 	}
 
@@ -2329,6 +2339,8 @@ int main(int argc, char* argv[])
 		default_socket_type = SOCKET_TYPE_UNIX;
 	else if (use_external_fd)
 		default_socket_type = SOCKET_TYPE_FROM_FD;
+	else if (use_vsock_socket)
+		default_socket_type = SOCKET_TYPE_VSOCK;
 	enum nvnc_stream_type default_stream_type = NVNC_STREAM_NORMAL;
 	if (use_websocket)
 		default_stream_type = NVNC_STREAM_WEBSOCKET;
@@ -2362,6 +2374,15 @@ int main(int argc, char* argv[])
 
 	address = option_parser_get_value_with_offset(&option_parser,
 			"address", 0);
+
+	// Set default address based on socket type
+	if (!address) {
+		if (use_vsock_socket) {
+			address = "0xFFFFFFFF"; // VMADDR_CID_ANY as string
+		} else {
+			address = DEFAULT_ADDRESS;
+		}
+	}
 
 	// If the second address argument is a number, we will assume it to be a
 	// port for historical reasons.
